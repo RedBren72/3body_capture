@@ -24,6 +24,7 @@ AST_VX, AST_VY = -1.11, -1.0 # Initial velocity (AU/Year) - for eccentricity ~1.
 # Physics Constants
 G: float = 4 * np.pi**2
 M_SUN: float = 1.0
+M_AST: float = 1e-9  # asteroid mass in solar masses (default, adjust as needed)
 M_MERC: float = 0.00000017
 M_VENUS: float = 0.00000245
 M_EARTH: float = 0.000003
@@ -54,11 +55,13 @@ uranus_state = get_orbit_state(19.2, URANUS_ANGLE_DEG, M_SUN)
 neptune_state = get_orbit_state(30.1, NEPTUNE_ANGLE_DEG, M_SUN)
 
 planet_masses = [M_MERC, M_VENUS, M_EARTH, M_MARS, M_JUP, M_SAT, M_URANUS, M_NEPTUNE]
+# Body masses in state order: asteroid, planets (Sun is fixed at origin and handled separately)
+body_masses = [M_AST] + planet_masses
 planet_names = ['Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune']
 
 def n_body_derivs(t: float, state: np.ndarray) -> List[float]:
-    # 9 bodies: asteroid + 8 planets
-    num_bodies: int = 1 + len(planet_masses)
+    # bodies in state: asteroid + 8 planets
+    num_bodies: int = len(body_masses)
 
     def accel(p1x: float, p1y: float, p2x: float, p2y: float, m2: float) -> Tuple[float, float]:
         dx: float = p2x - p1x
@@ -74,20 +77,17 @@ def n_body_derivs(t: float, state: np.ndarray) -> List[float]:
         vx: float = state[ix+2]
         vy: float = state[ix+3]
 
-        # gravitational acceleration from Sun
-        ax: float
-        ay: float
+        # start with gravitational acceleration from Sun (Sun fixed at origin)
         ax, ay = accel(x, y, 0, 0, M_SUN)
 
-        # gravitational acceleration from planets (skip self term for planets)
-        for j, pm in enumerate(planet_masses, start=1):
+        # gravitational acceleration from all other bodies in state (including asteroid)
+        for j in range(num_bodies):
+            if i == j:
+                continue
             jx: int = 4 * j
             px: float = state[jx]
             py: float = state[jx+1]
-            if i == j:
-                continue
-            pax: float
-            pay: float
+            pm: float = body_masses[j]
             pax, pay = accel(x, y, px, py, pm)
             ax += pax
             ay += pay
