@@ -18,17 +18,17 @@ NEPTUNE_ANGLE_DEG = 023.65
 
 # 2. Asteroid Starting State
 AST_X, AST_Y = 30.0, 20.0   # Start position (AU)
-AST_VX, AST_VY = -1.11, -1.0 # Initial velocity (AU/Year) - for eccentricity ~1.001
+AST_VX, AST_VY = -0.7, -0.7 # Initial velocity (AU/Year) - for eccentricity ~1.001
 # ----------------------------------
 
 # Physics Constants
 G: float = 4 * np.pi**2
 M_SUN: float = 1.0
-M_AST: float = 1e-9  # asteroid mass in solar masses (default, adjust as needed)
+M_AST: float = 0.5  # asteroid mass in solar masses (default, adjust as needed)
 M_MERC: float = 0.00000017
 M_VENUS: float = 0.00000245
 M_EARTH: float = 0.000003
-M_MARS: float = 0.000107
+M_MARS: float = 0.00000107
 M_JUP: float = 0.001
 M_SAT: float = 0.0003
 M_URANUS: float = 0.000046
@@ -124,30 +124,52 @@ angle_text: Any = ax.text(0.01, 0.99, '', transform=ax.transAxes, color='white',
 year_text: Any = ax.text(0.99, 0.99, '', transform=ax.transAxes, color='white', fontsize=9, va='top', ha='right', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
 orbit_text: Any = ax.text(0.99, 0.92, '', transform=ax.transAxes, color='white', fontsize=9, va='top', ha='right', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
 
-# Add control widgets: speed slider and playback buttons.
+# Add control widgets: playback rate buttons and pause.
+# `frame_step['value']` is the number of timesteps advanced per animation frame.
 frame_step: dict[str, int] = {'value': 1}
 
-speed_ax: Any = fig.add_axes((0.2, 0.15, 0.65, 0.03), facecolor='black')
-speed_slider: Any = Slider(speed_ax, 'Speed', 0.2, 3.0, valinit=1.0, facecolor='#1aaf5d')
+# Buttons: decrease by 10, decrease by 1, pause/play, increase by 1, increase by 10
+dec10_ax: Any = fig.add_axes((0.05, 0.05, 0.09, 0.04))
+dec10_button: Any = Button(dec10_ax, '-10', color='#666666', hovercolor='#999999')
 
-rewind_ax: Any = fig.add_axes((0.2, 0.05, 0.1, 0.04))
-rewind_button: Any = Button(rewind_ax, '<< Rewind', color='#666666', hovercolor='#999999')
+dec1_ax: Any = fig.add_axes((0.16, 0.05, 0.09, 0.04))
+dec1_button: Any = Button(dec1_ax, '-1', color='#666666', hovercolor='#999999')
 
-pause_ax: Any = fig.add_axes((0.45, 0.05, 0.1, 0.04))
+pause_ax: Any = fig.add_axes((0.36, 0.05, 0.12, 0.04))
 pause_button: Any = Button(pause_ax, 'Pause', color='#888888', hovercolor='#bbbbbb')
 
-ffwd_ax: Any = fig.add_axes((0.7, 0.05, 0.1, 0.04))
-ffwd_button: Any = Button(ffwd_ax, 'Fast >>', color='#666666', hovercolor='#999999')
+inc1_ax: Any = fig.add_axes((0.61, 0.05, 0.09, 0.04))
+inc1_button: Any = Button(inc1_ax, '+1', color='#666666', hovercolor='#999999')
+
+inc10_ax: Any = fig.add_axes((0.72, 0.05, 0.09, 0.04))
+inc10_button: Any = Button(inc10_ax, '+10', color='#666666', hovercolor='#999999')
 
 is_paused: dict[str, bool] = {'value': False}
 
+# Display current rate on the plot
+rate_text: Any = ax.text(0.5, 0.02, '', transform=fig.transFigure, color='white', fontsize=9, ha='center', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
 
-def on_rewind_clicked(event: Any) -> None:
-    frame_step['value'] = -2
+
+def adjust_rate(delta: int) -> None:
+    new: int = frame_step['value'] + delta
+    # allow negative for reverse and allow zero to pause
+    frame_step['value'] = new
 
 
-def on_fastforward_clicked(event: Any) -> None:
-    frame_step['value'] = 3
+def on_dec10_clicked(event: Any) -> None:
+    adjust_rate(-10)
+
+
+def on_dec1_clicked(event: Any) -> None:
+    adjust_rate(-1)
+
+
+def on_inc1_clicked(event: Any) -> None:
+    adjust_rate(1)
+
+
+def on_inc10_clicked(event: Any) -> None:
+    adjust_rate(10)
 
 
 def on_pause_clicked(event: Any) -> None:
@@ -161,8 +183,10 @@ def on_pause_clicked(event: Any) -> None:
         if ani.event_source is not None:  # type: ignore
             ani.event_source.start()  # type: ignore
 
-rewind_button.on_clicked(on_rewind_clicked)
-ffwd_button.on_clicked(on_fastforward_clicked)
+dec10_button.on_clicked(on_dec10_clicked)
+dec1_button.on_clicked(on_dec1_clicked)
+inc1_button.on_clicked(on_inc1_clicked)
+inc10_button.on_clicked(on_inc10_clicked)
 pause_button.on_clicked(on_pause_clicked)
 
 def update(i: int) -> Tuple[Any, ...]:
@@ -182,10 +206,29 @@ def update(i: int) -> Tuple[Any, ...]:
     ax.set_xlim(center_x - view_half_span, center_x + view_half_span)  # type: ignore
     ax.set_ylim(center_y - view_half_span, center_y + view_half_span)  # type: ignore
 
-    # Speed slider now overrides distance-based slowdown: sets fixed playback speed.
+    # Playback rate controls how many timesteps advance per frame; also adjust interval.
     if hasattr(ani, 'event_source') and ani.event_source is not None:  # type: ignore
-        interval = 100.0 / speed_slider.val
-        ani.event_source.interval = int(np.clip(interval, 20, 220))  # type: ignore
+        if frame_step['value'] == 0:
+            # pause animation
+            try:
+                ani.event_source.stop()  # type: ignore
+            except Exception:
+                pass
+            is_paused['value'] = True
+            pause_button.label.set_text('Play')
+        else:
+            # resume if previously paused via rate
+            if is_paused['value']:
+                try:
+                    ani.event_source.start()  # type: ignore
+                except Exception:
+                    pass
+                is_paused['value'] = False
+                pause_button.label.set_text('Pause')
+            interval = 100.0 / max(1, abs(frame_step['value']))
+            ani.event_source.interval = int(np.clip(interval, 20, 220))  # type: ignore
+    # show current rate (can be negative for reverse, zero for paused)
+    rate_text.set_text(f"Rate: {frame_step['value']} steps/frame")
 
     mercury_dot.set_data([sol.y[4, i]], [sol.y[5, i]])  # type: ignore
     venus_dot.set_data([sol.y[8, i]], [sol.y[9, i]])  # type: ignore
