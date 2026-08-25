@@ -1,4 +1,6 @@
-from typing import Any, Generator, List
+import configparser
+import os
+from typing import Any, Generator, List, Dict
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
@@ -6,58 +8,196 @@ from matplotlib.widgets import Button
 from scipy.integrate import solve_ivp
 import logging
 
-from gemini_core import get_orbit_state, make_n_body_derivs, planet_masses
+from gemini_core import get_orbit_state, make_n_body_derivs, planet_masses, classify_orbit, calculate_aligned_angles
 
-DEFAULT_CONFIG = {
-    'MERCURY_ANGLE_DEG': 200.0,
-    'VENUS_ANGLE_DEG': 180.0,
-    'EARTH_ANGLE_DEG': 179.0,
-    'MARS_ANGLE_DEG': 168.0,
-    'JUPITER_ANGLE_DEG': 209.95,
-    'SATURN_ANGLE_DEG': 190.8,
-    'URANUS_ANGLE_DEG': 342.1,
-    'NEPTUNE_ANGLE_DEG': 23.65,
+FALLBACK_CONFIG: Dict[str, float] = {
+    'MERCURY_ANGLE_DEG': 179.63,
+    'VENUS_ANGLE_DEG': 97.07,
+    'EARTH_ANGLE_DEG': 294.26,
+    'MARS_ANGLE_DEG': 304.80,
+    'JUPITER_ANGLE_DEG': 340.02,
+    'SATURN_ANGLE_DEG': 225.00,
+    'URANUS_ANGLE_DEG': 337.57,
+    'NEPTUNE_ANGLE_DEG': 8.93,
     'AST_X': 30.0,
-    'AST_Y': 20.0,
-    'AST_VX': -0.7,
-    'AST_VY': -0.7,
+    'AST_Y': 5.0,
+    'AST_VX': -1.5296,
+    'AST_VY': -0.5063,
     'M_AST': 0.00001,
 }
 
+ASTEROID_KEYS = ['AST_X', 'AST_Y', 'AST_VX', 'AST_VY', 'M_AST']
+PLANET_KEYS = [
+    'MERCURY_ANGLE_DEG', 'VENUS_ANGLE_DEG', 'EARTH_ANGLE_DEG', 'MARS_ANGLE_DEG',
+    'JUPITER_ANGLE_DEG', 'SATURN_ANGLE_DEG', 'URANUS_ANGLE_DEG', 'NEPTUNE_ANGLE_DEG'
+]
 
-def start_screen() -> dict[str, float]:
+
+def load_config(filepath: str = 'gemini.conf') -> Dict[str, float]:
+    """Loads configuration dictionary from INI-style file or fallback."""
+    cfg = FALLBACK_CONFIG.copy()
+    if os.path.exists(filepath):
+        parser = configparser.ConfigParser()
+        parser.read(filepath)
+        for section in parser.sections():
+            for key, val in parser.items(section):
+                key_upper = key.upper()
+                if key_upper in cfg:
+                    try:
+                        cfg[key_upper] = float(val)
+                    except ValueError:
+                        pass
+    else:
+        save_config(cfg, filepath)
+    return cfg
+
+
+def save_config(cfg: Dict[str, float], filepath: str = 'gemini.conf') -> None:
+    """Saves configuration dictionary to INI-style file."""
+    parser = configparser.ConfigParser()
+    parser['Asteroid'] = {k: str(cfg.get(k, FALLBACK_CONFIG[k])) for k in ASTEROID_KEYS}
+    parser['Planets'] = {k: str(cfg.get(k, FALLBACK_CONFIG[k])) for k in PLANET_KEYS}
+    with open(filepath, 'w') as f:
+        parser.write(f)
+
+
+DEFAULT_CONFIG = load_config('gemini.conf')
+
+
+def start_screen() -> dict[str, float] | None:
     from matplotlib.widgets import TextBox
 
-    fig_si, ax_si = plt.subplots(figsize=(6, 4))
-    plt.subplots_adjust(left=0.3, bottom=0.25)
+    fig_si, ax_si = plt.subplots(figsize=(9.5, 6.5))
+    fig_si.patch.set_facecolor('#0f111a')
+    ax_si.set_facecolor('#0f111a')
     ax_si.set_axis_off()
-    ax_si.set_title('Asteroid Start Configuration')
+    ax_si.set_title('3-Body Simulator Initial Configuration', color='white', fontsize=13, pad=15, weight='bold')
+
+    ax_si.text(0.22, 0.90, 'Asteroid Parameters', transform=ax_si.transAxes, color='#4cc9f0', fontsize=11, ha='center', weight='bold')
+    ax_si.text(0.72, 0.90, 'Planet Orbit Angles (°)', transform=ax_si.transAxes, color='#f72585', fontsize=11, ha='center', weight='bold')
 
     text_boxes = {}
-    labels = [
-        ('AST_X', 'Ast X (AU)'),
-        ('AST_Y', 'Ast Y (AU)'),
-        ('AST_VX', 'Ast Vx (AU/yr)'),
-        ('AST_VY', 'Ast Vy (AU/yr)'),
-        ('M_AST', 'Ast Mass (solar)')
+
+    ast_labels = [
+        ('AST_X', 'X Pos (AU):'),
+        ('AST_Y', 'Y Pos (AU):'),
+        ('AST_VX', 'Vx (AU/yr):'),
+        ('AST_VY', 'Vy (AU/yr):'),
+        ('M_AST', 'Mass (solar):')
     ]
 
-    for i, (key, label) in enumerate(labels):
-        axbox = fig_si.add_axes([0.05, 0.7 - i * 0.12, 0.2, 0.06])
+    planet_labels = [
+        ('MERCURY_ANGLE_DEG', 'Mercury Angle:'),
+        ('VENUS_ANGLE_DEG', 'Venus Angle:'),
+        ('EARTH_ANGLE_DEG', 'Earth Angle:'),
+        ('MARS_ANGLE_DEG', 'Mars Angle:'),
+        ('JUPITER_ANGLE_DEG', 'Jupiter Angle:'),
+        ('SATURN_ANGLE_DEG', 'Saturn Angle:'),
+        ('URANUS_ANGLE_DEG', 'Uranus Angle:'),
+        ('NEPTUNE_ANGLE_DEG', 'Neptune Angle:')
+    ]
+
+    # Asteroid parameter inputs (Left column)
+    for i, (key, label) in enumerate(ast_labels):
+        y_pos = 0.78 - i * 0.11
+        axbox = fig_si.add_axes([0.25, y_pos, 0.16, 0.055])
         tb = TextBox(axbox, label, initial=str(DEFAULT_CONFIG.get(key, '')))
+        tb.label.set_color('white')
+        tb.label.set_fontsize(9)
         text_boxes[key] = tb
 
-    start_pressed = {'value': False}
+    # Planet angle parameter inputs (Right column)
+    for i, (key, label) in enumerate(planet_labels):
+        y_pos = 0.78 - i * 0.085
+        axbox = fig_si.add_axes([0.76, y_pos, 0.15, 0.05])
+        tb = TextBox(axbox, label, initial=str(DEFAULT_CONFIG.get(key, '')))
+        tb.label.set_color('white')
+        tb.label.set_fontsize(9)
+        text_boxes[key] = tb
+
+    orbit_preview_text = ax_si.text(
+        0.25, 0.18, '', transform=ax_si.transAxes, color='white',
+        fontsize=10, ha='left', va='center', weight='bold',
+        bbox=dict(facecolor='#141726', alpha=0.9, edgecolor='#2c3047', pad=6)
+    )
+
+    def update_orbit_preview(*args: Any) -> None:
+        try:
+            x = float(text_boxes['AST_X'].text)
+            y = float(text_boxes['AST_Y'].text)
+            vx = float(text_boxes['AST_VX'].text)
+            vy = float(text_boxes['AST_VY'].text)
+            name, color, ecc = classify_orbit(x, y, vx, vy)
+            orbit_preview_text.set_text(f"Initial Orbit: {name} (e = {ecc:.2f})")
+            orbit_preview_text.set_color(color)
+        except Exception:
+            orbit_preview_text.set_text("Initial Orbit: Custom")
+            orbit_preview_text.set_color('white')
+        fig_si.canvas.draw_idle()
+
+    for k in ('AST_X', 'AST_Y', 'AST_VX', 'AST_VY'):
+        if k in text_boxes:
+            text_boxes[k].on_submit(update_orbit_preview)
+
+    update_orbit_preview()
+
+    action = {'status': None}
 
     def on_start(event: Any) -> None:
-        start_pressed['value'] = True
+        action['status'] = 'start'
 
-    start_ax = fig_si.add_axes([0.4, 0.05, 0.2, 0.1])
-    start_btn = Button(start_ax, 'Start', color='#4CAF50', hovercolor='#66BB6A')
+    def on_quit(event: Any) -> None:
+        action['status'] = 'quit'
+
+    def on_close(event: Any) -> None:
+        if action['status'] is None:
+            action['status'] = 'quit'
+
+    fig_si.canvas.mpl_connect('close_event', on_close)
+
+    # Bottom control buttons
+    quit_ax = fig_si.add_axes([0.10, 0.04, 0.16, 0.07])
+    quit_btn = Button(quit_ax, 'Quit', color='#c62828', hovercolor='#d32f2f')
+    quit_btn.label.set_color('white')
+    quit_btn.label.set_fontsize(10)
+    quit_btn.label.set_weight('bold')
+    quit_btn.on_clicked(on_quit)
+
+    align_ax = fig_si.add_axes([0.31, 0.04, 0.32, 0.07])
+    align_btn = Button(align_ax, '⚡ Auto-Align Planets', color='#5c6bc0', hovercolor='#7986cb')
+    align_btn.label.set_color('white')
+    align_btn.label.set_fontsize(10)
+    align_btn.label.set_weight('bold')
+
+    def on_align(event: Any) -> None:
+        try:
+            ax_val = float(text_boxes['AST_X'].text)
+            ay_val = float(text_boxes['AST_Y'].text)
+            avx_val = float(text_boxes['AST_VX'].text)
+            avy_val = float(text_boxes['AST_VY'].text)
+            new_angles = calculate_aligned_angles(ax_val, ay_val, avx_val, avy_val)
+            for k, val in new_angles.items():
+                if k in text_boxes:
+                    text_boxes[k].set_val(f"{val:.2f}")
+            fig_si.canvas.draw_idle()
+        except Exception as err:
+            logging.error(f"Auto-alignment error: {err}")
+
+    align_btn.on_clicked(on_align)
+
+    start_ax = fig_si.add_axes([0.68, 0.04, 0.24, 0.07])
+    start_btn = Button(start_ax, 'Start Simulation', color='#2e7d32', hovercolor='#388e3c')
+    start_btn.label.set_color('white')
+    start_btn.label.set_fontsize(10)
+    start_btn.label.set_weight('bold')
     start_btn.on_clicked(on_start)
 
-    while not start_pressed['value']:
-        plt.pause(0.1)
+    while action['status'] is None:
+        plt.pause(0.05)
+
+    if action['status'] == 'quit':
+        plt.close(fig_si)
+        return None
 
     cfg = DEFAULT_CONFIG.copy()
     for k, tb in text_boxes.items():
@@ -66,6 +206,7 @@ def start_screen() -> dict[str, float]:
         except Exception:
             cfg[k] = DEFAULT_CONFIG[k]
 
+    save_config(cfg)
     plt.close(fig_si)
     return cfg
 
@@ -100,15 +241,33 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
     n_body_derivs = make_n_body_derivs(body_masses)
 
     state0: List[float] = [AST_X, AST_Y, AST_VX, AST_VY] + mercury_state + venus_state + earth_state + mars_state + jup_state + sat_state + uranus_state + neptune_state
-    t_eval = np.linspace(0, 2000, 2000)
+
+    # Hybrid trajectory storage (starts with initial 100-year chunk)
+    CHUNK_YEARS = 100.0
+    CHUNK_STEPS = 2000
+    dt = CHUNK_YEARS / CHUNK_STEPS
+
+    t_history: List[float] = list(np.linspace(0, CHUNK_YEARS, CHUNK_STEPS))
 
     if verbose:
-        logging.info("Starting solver")
+        logging.info("Starting initial solver (0 - 100 yr)")
 
-    sol = solve_ivp(n_body_derivs, (0, 2000), state0, t_eval=t_eval, rtol=1e-10)
+    sol_y: np.ndarray = solve_ivp(n_body_derivs, (0, CHUNK_YEARS), state0, t_eval=t_history, rtol=1e-8).y
 
     if verbose:
-        logging.info("Solver finished")
+        logging.info("Initial solver finished")
+
+    def extend_trajectory_chunk() -> None:
+        nonlocal sol_y, t_history
+        t_start = t_history[-1]
+        t_end = t_start + CHUNK_YEARS
+        t_eval_chunk = list(np.linspace(t_start + dt, t_end, CHUNK_STEPS))
+        last_state = sol_y[:, -1]
+        if verbose:
+            logging.info(f"Extending solver dynamically ({t_start:.1f} - {t_end:.1f} yr)")
+        new_sol = solve_ivp(n_body_derivs, (t_start, t_end), last_state, t_eval=t_eval_chunk, rtol=1e-8)
+        sol_y = np.hstack((sol_y, new_sol.y))
+        t_history.extend(t_eval_chunk)
 
     # Animation
     fig, ax = plt.subplots(figsize=(8, 8))
@@ -116,6 +275,16 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
     ax.set_facecolor('#020210')
     ax.set_xlim(-35, 35); ax.set_ylim(-35, 35); ax.set_aspect('equal')
     ax.plot(0, 0, 'yo', markersize=10, label="Sun")
+
+    # Planetary orbit guide lines
+    planet_radii_colors = [
+        (0.387, '#cccc99'), (0.72, '#f5deb3'), (1.0, '#00e5ff'),
+        (1.5, '#ff6600'), (5.2, '#66bb6a'), (9.5, '#42a5f5'),
+        (19.2, '#00ccff'), (30.1, '#4169e1')
+    ]
+    theta = np.linspace(0, 2 * np.pi, 300)
+    for r_orbit, orb_color in planet_radii_colors:
+        ax.plot(r_orbit * np.cos(theta), r_orbit * np.sin(theta), '--', color=orb_color, lw=0.6, alpha=0.25)
 
     ast_line, = ax.plot([], [], 'r-', lw=0.8, alpha=0.5)
     ast_dot, = ax.plot([], [], 'ro', markersize=4, label="Asteroid")
@@ -128,11 +297,19 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
     uranus_dot, = ax.plot([], [], 'o', color='#00ccff', markersize=5, label="Uranus")
     neptune_dot, = ax.plot([], [], 'o', color='#4169e1', markersize=5, label="Neptune")
 
+    planet_dots = [
+        mercury_dot, venus_dot, earth_dot, mars_dot,
+        jup_dot, sat_dot, uranus_dot, neptune_dot
+    ]
+
     angle_text = ax.text(0.01, 0.99, '', transform=ax.transAxes, color='white', fontsize=8, va='top', ha='left', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
     year_text = ax.text(0.99, 0.99, '', transform=ax.transAxes, color='white', fontsize=9, va='top', ha='right', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
-    orbit_text = ax.text(0.99, 0.92, '', transform=ax.transAxes, color='white', fontsize=9, va='top', ha='right', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
+    orbit_text = ax.text(0.99, 0.93, '', transform=ax.transAxes, color='white', fontsize=9, va='top', ha='right', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
+    orbit_type_text = ax.text(0.99, 0.86, '', transform=ax.transAxes, color='white', fontsize=10, va='top', ha='right', weight='bold', bbox=dict(facecolor='black', alpha=0.7, edgecolor='none'))
 
     frame_step = {'value': 1}
+    cam_mode = {'value': 'sun'}
+
     dec10_ax = fig.add_axes((0.05, 0.05, 0.09, 0.04))
     dec10_button = Button(dec10_ax, '-10', color='#666666', hovercolor='#999999')
     dec1_ax = fig.add_axes((0.16, 0.05, 0.09, 0.04))
@@ -144,6 +321,12 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
     inc10_ax = fig.add_axes((0.72, 0.05, 0.09, 0.04))
     inc10_button = Button(inc10_ax, '+10', color='#666666', hovercolor='#999999')
     is_paused = {'value': False}
+
+    cam_ax = fig.add_axes((0.05, 0.11, 0.25, 0.04))
+    cam_button = Button(cam_ax, 'Cam: Sun Center', color='#33374c', hovercolor='#484e6c')
+    cam_button.label.set_color('white')
+    cam_button.label.set_fontsize(9)
+
     rate_text = ax.text(0.5, 0.02, '', transform=fig.transFigure, color='white', fontsize=9, ha='center', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
 
     def adjust_rate(delta: int) -> None:
@@ -165,41 +348,98 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
         else:
             pause_button.label.set_text('Pause')
 
+    def on_cam_clicked(event: Any) -> None:
+        if cam_mode['value'] == 'sun':
+            cam_mode['value'] = 'asteroid'
+            cam_button.label.set_text('Cam: Asteroid Center')
+        elif cam_mode['value'] == 'asteroid':
+            cam_mode['value'] = 'midpoint'
+            cam_button.label.set_text('Cam: Midpoint')
+        else:
+            cam_mode['value'] = 'sun'
+            cam_button.label.set_text('Cam: Sun Center')
+
+    quit_sim_ax = fig.add_axes((0.85, 0.05, 0.10, 0.04))
+    quit_sim_button = Button(quit_sim_ax, 'Quit', color='#c62828', hovercolor='#d32f2f')
+    quit_sim_button.label.set_color('white')
+    quit_sim_button.label.set_weight('bold')
+
+    def on_quit_sim_clicked(event: Any) -> None:
+        plt.close(fig)
+
     dec10_button.on_clicked(on_dec10_clicked)
     dec1_button.on_clicked(on_dec1_clicked)
     inc1_button.on_clicked(on_inc1_clicked)
     inc10_button.on_clicked(on_inc10_clicked)
     pause_button.on_clicked(on_pause_clicked)
+    cam_button.on_clicked(on_cam_clicked)
+    quit_sim_button.on_clicked(on_quit_sim_clicked)
 
     def update(i: int):
-        ast_x = sol.y[0, i]
-        ast_y = sol.y[1, i]
-        ast_line.set_data(sol.y[0, :i], sol.y[1, :i])
+        ast_x = sol_y[0, i]
+        ast_y = sol_y[1, i]
+        ast_vx = sol_y[2, i]
+        ast_vy = sol_y[3, i]
+
+        ast_line.set_data(sol_y[0, :i], sol_y[1, :i])
         ast_dot.set_data([ast_x], [ast_y])
+
+        for p_idx, dot in enumerate(planet_dots):
+            ix = 4 * (p_idx + 1)
+            dot.set_data([sol_y[ix, i]], [sol_y[ix + 1, i]])
+
         dist = np.sqrt(ast_x**2 + ast_y**2)
-        center_x = ast_x / 2.0
-        center_y = ast_y / 2.0
-        view_half_span = np.clip(dist / 2.0 * 1.5 + 1.0, 5.0, 35.0)
-        ax.set_xlim(center_x - view_half_span, center_x + view_half_span)
-        ax.set_ylim(center_y - view_half_span, center_y + view_half_span)
+
+        if cam_mode['value'] == 'sun':
+            view_span = float(np.clip(max(35.0, dist * 1.15), 35.0, 150.0))
+            ax.set_xlim(-view_span, view_span)
+            ax.set_ylim(-view_span, view_span)
+        elif cam_mode['value'] == 'asteroid':
+            center_x = ast_x
+            center_y = ast_y
+            view_half_span = float(np.clip(dist * 1.25 + 3.0, 10.0, 150.0))
+            ax.set_xlim(center_x - view_half_span, center_x + view_half_span)
+            ax.set_ylim(center_y - view_half_span, center_y + view_half_span)
+        else:
+            center_x = ast_x / 2.0
+            center_y = ast_y / 2.0
+            view_half_span = float(np.clip(dist / 2.0 * 1.4 + 2.0, 5.0, 150.0))
+            ax.set_xlim(center_x - view_half_span, center_x + view_half_span)
+            ax.set_ylim(center_y - view_half_span, center_y + view_half_span)
+
         if frame_step['value'] == 0:
             is_paused['value'] = True
             pause_button.label.set_text('Play')
+
+        orb_name, orb_color, ecc = classify_orbit(ast_x, ast_y, ast_vx, ast_vy)
+
+        year_text.set_text(f"Time: {t_history[i]:.1f} yr")
+        orbit_text.set_text(f"Ast Dist: {dist:.2f} AU")
+        orbit_type_text.set_text(f"Orbit: {orb_name} (e = {ecc:.2f})")
+        orbit_type_text.set_color(orb_color)
+
+        angle_text.set_text(f"Bodies: 9 | dt: {dt:.3f} yr")
         rate_text.set_text(f"Rate: {frame_step['value']} steps/frame")
-        mercury_dot.set_data([sol.y[4, i]], [sol.y[5, i]])
-    
+
+        return (ast_line, ast_dot, *planet_dots, year_text, orbit_text, orbit_type_text, angle_text, rate_text)
+
     def frame_generator() -> Generator[int, None, None]:
         idx = 0
         while True:
             yield idx
-            idx += frame_step['value']
-            if idx >= len(t_eval):
-                idx = len(t_eval) - 1
-                frame_step['value'] = -1
-            if idx < 0:
-                idx = 0
-                frame_step['value'] = 1
+            if not is_paused['value']:
+                idx += frame_step['value']
+                # Dynamically extend trajectory buffer if approaching the end
+                while frame_step['value'] > 0 and idx >= len(t_history) - 300:
+                    extend_trajectory_chunk()
 
-    ani = FuncAnimation(fig, update, frames=frame_generator(), interval=10, blit=True)
+                if idx >= len(t_history):
+                    idx = len(t_history) - 1
+                elif idx < 0:
+                    idx = 0
+                    frame_step['value'] = 1
+
+    ani = FuncAnimation(fig, update, frames=frame_generator(), interval=10, blit=False, cache_frame_data=False)
     ax.axis('off')
     plt.show()
+

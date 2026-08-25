@@ -29,19 +29,29 @@ pip install numpy matplotlib scipy
 
 ## Usage
 
+Run with GUI configuration dialog:
 ```bash
 python gemini.py
 ```
 
-The simulation will display an animated visualization of the asteroid trajectory within the gravitational influence of the solar system planets.
+Run CLI in headless mode:
+```bash
+python gemini.py --headless
+```
+
+Enable verbose logging to file and console:
+```bash
+python gemini.py --verbose
+```
 
 ## Configuration
 
-Edit the USER CONFIGURATION SECTION in `gemini.py` to adjust:
+Default initial parameters are defined in `DEFAULT_CONFIG` inside `gemini_ui.py`:
 
-- **Planet Angles**: Starting angular positions of each planet (0 = right, 90 = top, 180 = left, 270 = bottom)
+- **Planet Angles**: Starting angular positions of each planet in degrees (0 = +X axis, 90 = +Y axis, 180 = -X axis, 270 = -Y axis)
 - **Asteroid Starting State**: Initial position (x, y) in AU (Astronomical Units)
 - **Asteroid Velocity**: Initial velocity components (vx, vy) in AU/Year
+- **Asteroid Mass**: Mass ratio relative to Solar mass (default $10^{-5}\text{ M}_\odot$)
 
 ## Physics
 
