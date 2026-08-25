@@ -43,18 +43,22 @@ def main_cli() -> None:
                     cfg[k] = v
             else:
                 cfg[k] = v
+        run_simulation(cfg, verbose=args.verbose)
     else:
-        res = start_screen()
-        if res is None:
-            return
-        cfg = cast(Dict[str, Any], res)
+        while True:
+            res = start_screen()
+            if res is None:
+                break
+            cfg = cast(Dict[str, Any], res)
 
-    if args.verbose:
-        logging.info('Chosen configuration:')
-        for kk, vv in cfg.items():
-            logging.info(f'  {kk}: {str(vv)}')
+            if args.verbose:
+                logging.info('Chosen configuration:')
+                for kk, vv in cfg.items():
+                    logging.info(f'  {kk}: {str(vv)}')
 
-    run_simulation(cfg, verbose=args.verbose)
+            action = run_simulation(cfg, verbose=args.verbose)
+            if action != 'back':
+                break
 
 
 if __name__ == '__main__':

@@ -3,12 +3,16 @@ import os
 from typing import Any, Generator, List, Dict
 import numpy as np
 import matplotlib.pyplot as plt
+import matplotlib.lines as mlines
 from matplotlib.animation import FuncAnimation
 from matplotlib.widgets import Button
 from scipy.integrate import solve_ivp
 import logging
 
-from gemini_core import get_orbit_state, make_n_body_derivs, planet_masses, classify_orbit, calculate_aligned_angles
+from gemini_core import (
+    get_orbit_state, make_n_body_derivs, planet_masses, classify_orbit,
+    calculate_aligned_angles, M_MERC, M_VENUS, M_EARTH, M_MARS, M_JUP, M_SAT, M_URANUS, M_NEPTUNE
+)
 
 FALLBACK_CONFIG: Dict[str, float] = {
     'MERCURY_ANGLE_DEG': 179.63,
@@ -211,7 +215,7 @@ def start_screen() -> dict[str, float] | None:
     return cfg
 
 
-def run_simulation(cfg: dict, verbose: bool = False) -> None:
+def run_simulation(cfg: dict, verbose: bool = False) -> str:
     # Build state
     MERCURY_ANGLE_DEG = cfg.get('MERCURY_ANGLE_DEG', DEFAULT_CONFIG['MERCURY_ANGLE_DEG'])
     VENUS_ANGLE_DEG = cfg.get('VENUS_ANGLE_DEG', DEFAULT_CONFIG['VENUS_ANGLE_DEG'])
@@ -269,12 +273,25 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
         sol_y = np.hstack((sol_y, new_sol.y))
         t_history.extend(t_eval_chunk)
 
-    # Animation
-    fig, ax = plt.subplots(figsize=(8, 8))
-    plt.subplots_adjust(bottom=0.25)
+    # Animation setup
+    fig = plt.figure(figsize=(10, 7.5))
+    fig.patch.set_facecolor('#0f111a')
+
+    # Dedicated Left Sidebar Panel for HUD and Legend Key
+    side_ax = fig.add_axes([0.02, 0.18, 0.24, 0.78])
+    side_ax.set_facecolor('#0b0c16')
+    side_ax.spines['left'].set_color('#2c3047')
+    side_ax.spines['right'].set_color('#2c3047')
+    side_ax.spines['top'].set_color('#2c3047')
+    side_ax.spines['bottom'].set_color('#2c3047')
+    side_ax.set_xticks([])
+    side_ax.set_yticks([])
+
+    # Main Simulation Viewport (Completely unobstructed by HUD/Legend)
+    ax = fig.add_axes([0.28, 0.18, 0.70, 0.78])
     ax.set_facecolor('#020210')
     ax.set_xlim(-35, 35); ax.set_ylim(-35, 35); ax.set_aspect('equal')
-    ax.plot(0, 0, 'yo', markersize=10, label="Sun")
+    ax.plot(0, 0, 'yo', markersize=10)
 
     # Planetary orbit guide lines
     planet_radii_colors = [
@@ -287,47 +304,79 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
         ax.plot(r_orbit * np.cos(theta), r_orbit * np.sin(theta), '--', color=orb_color, lw=0.6, alpha=0.25)
 
     ast_line, = ax.plot([], [], 'r-', lw=0.8, alpha=0.5)
-    ast_dot, = ax.plot([], [], 'ro', markersize=4, label="Asteroid")
-    mercury_dot, = ax.plot([], [], 'o', color='#cccc99', markersize=3, label="Mercury")
-    venus_dot, = ax.plot([], [], 'o', color='#f5deb3', markersize=4, label="Venus")
-    earth_dot, = ax.plot([], [], 'co', markersize=4, label="Earth")
-    mars_dot, = ax.plot([], [], 'o', color='#ff6600', markersize=4, label="Mars")
-    jup_dot, = ax.plot([], [], 'go', markersize=7, label="Jupiter")
-    sat_dot, = ax.plot([], [], 'bo', markersize=6, label="Saturn")
-    uranus_dot, = ax.plot([], [], 'o', color='#00ccff', markersize=5, label="Uranus")
-    neptune_dot, = ax.plot([], [], 'o', color='#4169e1', markersize=5, label="Neptune")
+    ast_dot, = ax.plot([], [], 'ro', markersize=4)
+    mercury_dot, = ax.plot([], [], 'o', color='#cccc99', markersize=3)
+    venus_dot, = ax.plot([], [], 'o', color='#f5deb3', markersize=4)
+    earth_dot, = ax.plot([], [], 'co', markersize=4)
+    mars_dot, = ax.plot([], [], 'o', color='#ff6600', markersize=4)
+    jup_dot, = ax.plot([], [], 'go', markersize=7)
+    sat_dot, = ax.plot([], [], 'bo', markersize=6)
+    uranus_dot, = ax.plot([], [], 'o', color='#00ccff', markersize=5)
+    neptune_dot, = ax.plot([], [], 'o', color='#4169e1', markersize=5)
 
     planet_dots = [
         mercury_dot, venus_dot, earth_dot, mars_dot,
         jup_dot, sat_dot, uranus_dot, neptune_dot
     ]
 
-    angle_text = ax.text(0.01, 0.99, '', transform=ax.transAxes, color='white', fontsize=8, va='top', ha='left', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
-    year_text = ax.text(0.99, 0.99, '', transform=ax.transAxes, color='white', fontsize=9, va='top', ha='right', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
-    orbit_text = ax.text(0.99, 0.93, '', transform=ax.transAxes, color='white', fontsize=9, va='top', ha='right', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
-    orbit_type_text = ax.text(0.99, 0.86, '', transform=ax.transAxes, color='white', fontsize=10, va='top', ha='right', weight='bold', bbox=dict(facecolor='black', alpha=0.7, edgecolor='none'))
+    # Sidebar HUD Text Elements
+    side_ax.text(0.5, 0.96, 'SIMULATION HUD', color='#4cc9f0', fontsize=9.5, weight='bold', ha='center')
+    angle_text = side_ax.text(0.05, 0.90, '', color='#cccccc', fontsize=8)
+    year_text = side_ax.text(0.05, 0.83, '', color='white', fontsize=9, weight='bold')
+    orbit_text = side_ax.text(0.05, 0.76, '', color='white', fontsize=9)
+    orbit_type_text = side_ax.text(0.05, 0.69, '', color='white', fontsize=9.5, weight='bold')
+
+    # Legend Key Elements in Sidebar
+    legend_elements = [
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='yellow', markersize=8, label='Sun (1.0 M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='red', markersize=4, label=f'Asteroid ({M_AST:g} M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='#cccc99', markersize=3, label=f'Mercury ({M_MERC:g} M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='#f5deb3', markersize=4, label=f'Venus ({M_VENUS:g} M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='cyan', markersize=4, label=f'Earth ({M_EARTH:g} M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='#ff6600', markersize=4, label=f'Mars ({M_MARS:g} M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='#66bb6a', markersize=7, label=f'Jupiter ({M_JUP:g} M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='#42a5f5', markersize=6, label=f'Saturn ({M_SAT:g} M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='#00ccff', markersize=5, label=f'Uranus ({M_URANUS:g} M☉)', linestyle='None'),
+        mlines.Line2D([0], [0], marker='o', color='w', markerfacecolor='#4169e1', markersize=5, label=f'Neptune ({M_NEPTUNE:g} M☉)', linestyle='None'),
+    ]
+
+    leg = side_ax.legend(
+        handles=legend_elements,
+        loc='lower center',
+        bbox_to_anchor=(0.5, 0.01),
+        frameon=False,
+        fontsize=7.5,
+        title='Bodies & Masses',
+        title_fontsize=8.5,
+        labelspacing=0.45
+    )
+    leg.get_title().set_color('white')
+    leg.get_title().set_weight('bold')
+    for text in leg.get_texts():
+        text.set_color('white')
 
     frame_step = {'value': 1}
     cam_mode = {'value': 'sun'}
+    sim_action = {'status': 'quit'}
 
-    dec10_ax = fig.add_axes((0.05, 0.05, 0.09, 0.04))
+    dec10_ax = fig.add_axes((0.05, 0.05, 0.08, 0.04))
     dec10_button = Button(dec10_ax, '-10', color='#666666', hovercolor='#999999')
-    dec1_ax = fig.add_axes((0.16, 0.05, 0.09, 0.04))
+    dec1_ax = fig.add_axes((0.14, 0.05, 0.08, 0.04))
     dec1_button = Button(dec1_ax, '-1', color='#666666', hovercolor='#999999')
-    pause_ax = fig.add_axes((0.36, 0.05, 0.12, 0.04))
+    pause_ax = fig.add_axes((0.23, 0.05, 0.10, 0.04))
     pause_button = Button(pause_ax, 'Pause', color='#888888', hovercolor='#bbbbbb')
-    inc1_ax = fig.add_axes((0.61, 0.05, 0.09, 0.04))
+    inc1_ax = fig.add_axes((0.34, 0.05, 0.08, 0.04))
     inc1_button = Button(inc1_ax, '+1', color='#666666', hovercolor='#999999')
-    inc10_ax = fig.add_axes((0.72, 0.05, 0.09, 0.04))
+    inc10_ax = fig.add_axes((0.43, 0.05, 0.08, 0.04))
     inc10_button = Button(inc10_ax, '+10', color='#666666', hovercolor='#999999')
     is_paused = {'value': False}
 
-    cam_ax = fig.add_axes((0.05, 0.11, 0.25, 0.04))
+    cam_ax = fig.add_axes((0.53, 0.05, 0.20, 0.04))
     cam_button = Button(cam_ax, 'Cam: Sun Center', color='#33374c', hovercolor='#484e6c')
     cam_button.label.set_color('white')
     cam_button.label.set_fontsize(9)
 
-    rate_text = ax.text(0.5, 0.02, '', transform=fig.transFigure, color='white', fontsize=9, ha='center', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
+    rate_text = fig.text(0.5, 0.015, '', color='white', fontsize=9, ha='center', bbox=dict(facecolor='black', alpha=0.6, edgecolor='none'))
 
     def adjust_rate(delta: int) -> None:
         frame_step['value'] += delta
@@ -359,21 +408,40 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
             cam_mode['value'] = 'sun'
             cam_button.label.set_text('Cam: Sun Center')
 
-    quit_sim_ax = fig.add_axes((0.85, 0.05, 0.10, 0.04))
+    back_sim_ax = fig.add_axes((0.75, 0.05, 0.10, 0.04))
+    back_sim_button = Button(back_sim_ax, '◀ Back', color='#3f51b5', hovercolor='#5c6bc0')
+    back_sim_button.label.set_color('white')
+    back_sim_button.label.set_weight('bold')
+
+    def on_back_sim_clicked(event: Any) -> None:
+        sim_action['status'] = 'back'
+        plt.close(fig)
+
+    quit_sim_ax = fig.add_axes((0.86, 0.05, 0.10, 0.04))
     quit_sim_button = Button(quit_sim_ax, 'Quit', color='#c62828', hovercolor='#d32f2f')
     quit_sim_button.label.set_color('white')
     quit_sim_button.label.set_weight('bold')
 
     def on_quit_sim_clicked(event: Any) -> None:
+        sim_action['status'] = 'quit'
         plt.close(fig)
 
-    dec10_button.on_clicked(on_dec10_clicked)
-    dec1_button.on_clicked(on_dec1_clicked)
-    inc1_button.on_clicked(on_inc1_clicked)
-    inc10_button.on_clicked(on_inc10_clicked)
-    pause_button.on_clicked(on_pause_clicked)
-    cam_button.on_clicked(on_cam_clicked)
-    quit_sim_button.on_clicked(on_quit_sim_clicked)
+    def safe_event(func: Any) -> Any:
+        def wrapper(event: Any) -> None:
+            try:
+                func(event)
+            except Exception:
+                pass
+        return wrapper
+
+    dec10_button.on_clicked(safe_event(on_dec10_clicked))
+    dec1_button.on_clicked(safe_event(on_dec1_clicked))
+    inc1_button.on_clicked(safe_event(on_inc1_clicked))
+    inc10_button.on_clicked(safe_event(on_inc10_clicked))
+    pause_button.on_clicked(safe_event(on_pause_clicked))
+    cam_button.on_clicked(safe_event(on_cam_clicked))
+    back_sim_button.on_clicked(safe_event(on_back_sim_clicked))
+    quit_sim_button.on_clicked(safe_event(on_quit_sim_clicked))
 
     def update(i: int):
         ast_x = sol_y[0, i]
@@ -442,4 +510,6 @@ def run_simulation(cfg: dict, verbose: bool = False) -> None:
     ani = FuncAnimation(fig, update, frames=frame_generator(), interval=10, blit=False, cache_frame_data=False)
     ax.axis('off')
     plt.show()
+
+    return sim_action['status']
 
